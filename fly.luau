@@ -18,7 +18,7 @@ end
 if rawget(_G,"__NC_FLY_FIXTURE") then return Core end
 local function boot()
 local env=type(getgenv)=="function" and getgenv() or _G
-local revision="flight-1.4"
+local revision="flight-1.5"
 local diagnostic={revision=revision,phase="starting",errors={},started=os.clock()}
 env.__NinjaFlightLastStatus=diagnostic
 local function record(phase,message)
@@ -47,10 +47,12 @@ local controllerFault=false
 local buildUI
 local restoreLocomotion
 local inputWorld=Vector3.zero
-local lastForward=Vector3.new(0,0,-1)
+local padAxis=Vector3.zero
+local padInput,flightPad
+local savedControlsEnabled
 local savedLocomotion
 local controls
-local inputSource="Humanoid.MoveDirection capture"
+local inputSource="Dedicated flight touch joystick"
 local renderBinding="NinjaFlightInput_"..tostring(os.clock())
 local character,root,humanoid,attachment,velocity,orientation
 local stopped=false
@@ -100,6 +102,7 @@ local function sample()
         local pos,vel=root.Position,root.AssemblyLinearVelocity
         item.position=v3(pos); item.velocity=v3(vel); item.requestedVelocity=velocity and v3(velocity.VectorVelocity)
         item.anchored=root.Anchored; item.mass=root.AssemblyMass; item.gravity=workspace.Gravity
+        item.joystickAxis=v3(padAxis); item.normalControlsDisabled=savedControlsEnabled~=nil
         item.joystickWorld=v3(inputWorld); item.ownsPhysicsState=savedLocomotion~=nil
         item.moveDirection=v3(humanoid.MoveDirection); item.walkSpeed=humanoid.WalkSpeed
         item.state=tostring(humanoid:GetState()); item.platformStand=humanoid.PlatformStand; item.sit=humanoid.Sit
@@ -145,7 +148,11 @@ local function connect(signal,fn,ui)
 end
 restoreLocomotion=function()
     local old=savedLocomotion
-    savedLocomotion=nil; inputWorld=Vector3.zero
+    savedLocomotion=nil; inputWorld=Vector3.zero; padAxis=Vector3.zero; padInput=nil
+    if savedControlsEnabled~=nil then
+        local restore=savedControlsEnabled; savedControlsEnabled=nil
+        if restore then pcall(function() controls:Enable() end) end
+    end
     if orientation then pcall(function() orientation.Enabled=false end) end
     if not old then return end
     local h=old.humanoid
@@ -160,6 +167,10 @@ local function enterPhysics()
     if savedLocomotion then return end
     local state=humanoid:GetState()
     if state==Enum.HumanoidStateType.Physics then error("Character already in external Physics state; flight input paused") end
+    assert(controls,"Normal controls unavailable; cannot isolate flight input")
+    savedControlsEnabled=controls.controlsEnabled~=false
+    controls:Disable()
+    humanoid:Move(Vector3.zero,false)
     savedLocomotion={humanoid=humanoid,autoRotate=humanoid.AutoRotate,state=state}
     humanoid.AutoRotate=false
     humanoid:ChangeState(Enum.HumanoidStateType.Physics)
@@ -201,9 +212,19 @@ local function button(text,x,y,width)
     b.Parent=gui
     return b
 end
+local function readPad(input)
+    if not flightPad then return end
+    local position,size=flightPad.AbsolutePosition,flightPad.AbsoluteSize
+    local radius=math.max(1,math.min(size.X,size.Y)*0.4)
+    local x=(input.Position.X-position.X-size.X/2)/radius
+    local z=(input.Position.Y-position.Y-size.Y/2)/radius
+    padAxis=Vector3.new(x,0,z)
+    if padAxis.Magnitude>1 then padAxis=padAxis.Unit end
+    if padAxis.Magnitude<0.08 then padAxis=Vector3.zero end
+end
 local uiBuilds=0
 buildUI=function()
-    Core.disconnect(uiConnections); uiConnections={}; upInputs={}; downInputs={}
+    Core.disconnect(uiConnections); uiConnections={}; upInputs={}; downInputs={}; padAxis=Vector3.zero; padInput=nil
     if gui then pcall(function() gui:Destroy() end) end
     uiBuilds=uiBuilds+1
     local function uiConnect(signal,fn) connect(signal,fn,true) end
@@ -215,9 +236,21 @@ buildUI=function()
     assert(gui.Parent,"PlayerGui unavailable")
     local title=Instance.new("TextLabel")
     title.Name="FlightTitle"; title.Size=UDim2.fromOffset(200,28)
-    title.Position=UDim2.new(.5,-100,0,4); title.Text="NINJA FLIGHT 1.3"
+    title.Position=UDim2.new(.5,-100,0,4); title.Text="NINJA FLIGHT 1.5"
     title.TextSize=18; title.TextColor3=Color3.new(1,1,1)
     title.BackgroundColor3=Color3.fromRGB(25,35,50); title.Parent=gui
+    flightPad=Instance.new("TextButton")
+    flightPad.Name="FlightJoystick"; flightPad.Text="FLIGHT STICK\nDrag to steer"
+    flightPad.TextSize=18; flightPad.TextColor3=Color3.new(1,1,1)
+    flightPad.BackgroundColor3=Color3.fromRGB(30,55,75); flightPad.BackgroundTransparency=0.15
+    flightPad.Size=UDim2.fromOffset(144,144); flightPad.Position=UDim2.new(0,24,1,-170)
+    flightPad.Active=true; flightPad.ZIndex=10; flightPad.Parent=gui
+    uiConnect(flightPad.InputBegan,function(input)
+        if not enabled or controllerFault or padInput then return end
+        if input.UserInputType==Enum.UserInputType.Touch or input.UserInputType==Enum.UserInputType.MouseButton1 then
+            padInput=input; readPad(input)
+        end
+    end)
     status=button("Fly ON",-204,64,194)
     uiConnect(status.Activated,function()
         if controllerFault then controllerFault=false; enabled=true else enabled=not enabled end; upInputs={}; downInputs={}; log("enabled",enabled)
@@ -246,16 +279,22 @@ buildUI=function()
 end
 local ok,e=pcall(function()
     buildUI()
-    connect(Input.InputEnded,function(input) upInputs[input]=nil; downInputs[input]=nil end)
-    connect(Input.WindowFocusReleased,function() upInputs={}; downInputs={} end)
+    connect(Input.InputChanged,function(input)
+        if padInput and (input==padInput or (padInput.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement)) then readPad(input) end
+    end)
+    connect(Input.InputEnded,function(input)
+        upInputs[input]=nil; downInputs[input]=nil
+        if input==padInput or input.UserInputType==Enum.UserInputType.MouseButton1 then padInput=nil; padAxis=Vector3.zero end
+    end)
+    connect(Input.WindowFocusReleased,function() upInputs={}; downInputs={}; padInput=nil; padAxis=Vector3.zero end)
     connect(player.CharacterRemoving,function(c) if c==character then release() end end)
     local scripts=player:FindFirstChild("PlayerScripts")
     local module=scripts and scripts:FindFirstChild("PlayerModule")
     if module then
         local loaded,result=pcall(function() return require(module):GetControls() end)
-        if loaded and result and type(result.GetMoveVector)=="function" then
-            controls=result; inputSource="PlayerModule.GetMoveVector"
-        else log("input_fallback",tostring(result)) end
+        if loaded and result and type(result.Disable)=="function" and type(result.Enable)=="function" then
+            controls=result
+        else log("controls_unavailable",tostring(result)) end
     end
     Run:BindToRenderStep(renderBinding,Enum.RenderPriority.Camera.Value+1,function()
         if stopped then return end
@@ -264,22 +303,11 @@ local ok,e=pcall(function()
                 or humanoid.Health<=0 or humanoid.Sit or humanoid.PlatformStand then
                 inputWorld=Vector3.zero; return
             end
-            if controls then
-                local move=controls:GetMoveVector()
-                local camera=workspace.CurrentCamera
-                if camera then
-                    local look=camera.CFrame.LookVector
-                    local flat=Vector3.new(look.X,0,look.Z)
-                    if flat.Magnitude>0.01 then lastForward=flat.Unit end
-                end
-                local right=Vector3.new(-lastForward.Z,0,lastForward.X)
-                inputWorld=right*move.X+lastForward*(-move.Z)
-            else
-                local move=humanoid.MoveDirection
-                inputWorld=Vector3.new(move.X,0,move.Z)
-            end
+            local camera=workspace.CurrentCamera
+            if camera then inputWorld=camera.CFrame:VectorToWorldSpace(padAxis)
+            else inputWorld=padAxis end
             if inputWorld.Magnitude>1 then inputWorld=inputWorld.Unit end
-            -- Default joystick remains active, but it no longer commands ground walking.
+            -- Flight has its own touch input; the normal walking controller is disabled.
             humanoid:Move(Vector3.zero,false)
         end)
         if not good then
@@ -290,6 +318,7 @@ local ok,e=pcall(function()
     end)
     connect(Run.PreSimulation,function(dt)
         if controllerFault then
+            if flightPad then flightPad.Visible=false end
             if velocity then velocity.Enabled=false end
             if status then status.Text="ERROR - tap to retry" end
             return
@@ -320,15 +349,17 @@ local ok,e=pcall(function()
         -- Yield to anchoring, seating, death and ragdoll-style states; do not undo them.
         local paused=r.Anchored or h.Sit or h.PlatformStand
         velocity.Enabled=enabled and not paused
+        flightPad.Visible=velocity.Enabled
         status.Text=(not enabled and "Fly OFF" or paused and "Fly PAUSED" or "Fly ON").." | "..speed
         if not velocity.Enabled then velocity.VectorVelocity=Vector3.zero; restoreLocomotion(); return end
         enterPhysics()
         orientation.Enabled=true
-        local move=inputWorld
-        local horizontal=Vector3.new(move.X,0,move.Z)
-        if horizontal.Magnitude>1 then horizontal=horizontal.Unit end
+        local camera=workspace.CurrentCamera
+        if camera then orientation.CFrame=camera.CFrame.Rotation end
+        local direction=inputWorld
+        if direction.Magnitude>1 then direction=direction.Unit end
         local vertical=Core.axis(next(upInputs)~=nil,next(downInputs)~=nil)
-        local desired=horizontal*speed+Vector3.new(0,vertical*Config.VerticalSpeed,0)
+        local desired=direction*speed+Vector3.new(0,vertical*Config.VerticalSpeed,0)
         if desired.Magnitude>Config.MaxSpeed then desired=desired.Unit*Config.MaxSpeed end
         velocity.MaxForce=math.max(1,r.AssemblyMass)*(workspace.Gravity+Config.Acceleration)
         velocity.VectorVelocity=velocity.VectorVelocity:Lerp(desired,Core.blend(dt))
@@ -359,16 +390,16 @@ local ok,e=pcall(function()
     end)
 end)
 if not ok then record("error",e); stop("setup error"); return end
-record("ready","Controls ready: hold UP to ascend; thumbstick moves horizontally")
+record("ready","Controls ready: hold UP to ascend; use the FLIGHT STICK; look up/down to steer vertically")
 end
 local ok,e=xpcall(boot,function(message) return tostring(message) end)
 if not ok then
     local env=type(getgenv)=="function" and getgenv() or _G
-    local status=env.__NinjaFlightLastStatus or {revision="flight-1.4",errors={}}
+    local status=env.__NinjaFlightLastStatus or {revision="flight-1.5",errors={}}
     status.phase="error"; status.message=tostring(e); status.errors[#status.errors+1]=tostring(e)
     env.__NinjaFlightLastStatus=status
     local f=env.writefile or _G.writefile
-    if type(f)=="function" then pcall(f,"NinjaFlightStatus.txt","flight-1.4 | error | "..tostring(e)) end
+    if type(f)=="function" then pcall(f,"NinjaFlightStatus.txt","flight-1.5 | error | "..tostring(e)) end
     warn("Ninja flight startup failed: "..tostring(e))
     pcall(function() game:GetService("StarterGui"):SetCore("SendNotification",{Title="Ninja flight error",Text=tostring(e),Duration=12}) end)
 end
