@@ -6,9 +6,27 @@ function Core.axis(up,down) return (up and 1 or 0)-(down and 1 or 0) end
 function Core.blend(dt) return 1-math.exp(-8*math.max(0,math.min(dt,.1))) end
 function Core.disconnect(list) for _,c in ipairs(list) do pcall(function() c:Disconnect() end) end end
 if rawget(_G,"__NC_FLY_FIXTURE") then return Core end
+local function boot()
 local env=type(getgenv)=="function" and getgenv() or _G
+local revision="flight-1.1"
+local diagnostic={revision=revision,phase="starting",errors={},started=os.clock()}
+env.__NinjaFlightLastStatus=diagnostic
+local function record(phase,message)
+    diagnostic.phase=phase; diagnostic.message=message; diagnostic.time=os.clock()
+    if phase=="error" then diagnostic.errors[#diagnostic.errors+1]=tostring(message) end
+    local f=env.writefile or _G.writefile
+    if type(f)=="function" then pcall(f,"NinjaFlightStatus.txt",revision.." | "..phase.." | "..tostring(message)) end
+    print("Ninja flight "..revision.." | "..phase.." | "..tostring(message))
+    pcall(function() game:GetService("StarterGui"):SetCore("SendNotification",{Title="Ninja flight "..revision,Text=tostring(message),Duration=8}) end)
+end
+record("starting","Creating mobile controls")
 local key="__NinjaFlightV1"
-if env[key] then env[key].stop("toggle"); return end
+if env[key] then
+    local previous=env[key]
+    previous.stop("toggle")
+    if previous.revision==revision then record("stopped","toggle"); return end
+    record("starting","Previous revision removed; creating controls")
+end
 local Players=game:GetService("Players")
 local Run=game:GetService("RunService")
 local Input=game:GetService("UserInputService")
@@ -26,7 +44,7 @@ local function connect(signal,fn)
     connections[#connections+1]=signal:Connect(function(...)
         if stopped then return end
         local ok,e=pcall(fn,...)
-        if not ok then warn("Ninja flight: "..tostring(e)); stop("error") end
+        if not ok then record("error",e); stop("error") end
     end)
 end
 local function release()
@@ -41,9 +59,9 @@ stop=function(reason)
     Core.disconnect(connections); release()
     if gui then gui:Destroy() end
     env[key]=nil
-    print("Ninja flight stopped: "..tostring(reason))
+    if reason~="error" and reason~="setup error" then record("stopped",reason) end
 end
-env[key]={stop=stop}
+env[key]={stop=stop,revision=revision}
 local function button(text,x,y,width)
     local b=Instance.new("TextButton")
     b.Size=UDim2.fromOffset(width or 90,44)
@@ -56,6 +74,7 @@ end
 local ok,e=pcall(function()
     gui=Instance.new("ScreenGui")
     gui.Name="NinjaFlightTest"; gui.ResetOnSpawn=false
+    gui.DisplayOrder=10000; gui.Enabled=true
     gui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
     gui.Parent=player:WaitForChild("PlayerGui",5)
     assert(gui.Parent,"PlayerGui unavailable")
@@ -116,5 +135,17 @@ local ok,e=pcall(function()
         velocity.VectorVelocity=velocity.VectorVelocity:Lerp(desired,Core.blend(dt))
     end)
 end)
-if not ok then stop("setup error"); error(e) end
-print("Ninja flight test enabled: thumbstick moves horizontally; hold UP/DOWN. Tap STOP to clean up.")
+if not ok then record("error",e); stop("setup error"); return end
+record("ready","Controls ready: hold UP to ascend; thumbstick moves horizontally")
+end
+local ok,e=xpcall(boot,function(message) return tostring(message) end)
+if not ok then
+    local env=type(getgenv)=="function" and getgenv() or _G
+    local status=env.__NinjaFlightLastStatus or {revision="flight-1.1",errors={}}
+    status.phase="error"; status.message=tostring(e); status.errors[#status.errors+1]=tostring(e)
+    env.__NinjaFlightLastStatus=status
+    local f=env.writefile or _G.writefile
+    if type(f)=="function" then pcall(f,"NinjaFlightStatus.txt","flight-1.1 | error | "..tostring(e)) end
+    warn("Ninja flight startup failed: "..tostring(e))
+    pcall(function() game:GetService("StarterGui"):SetCore("SendNotification",{Title="Ninja flight error",Text=tostring(e),Duration=12}) end)
+end
