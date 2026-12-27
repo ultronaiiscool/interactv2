@@ -288,4 +288,29 @@ local countConnected=0
 for _,s in ipairs(allSignals) do for _,c in ipairs(s.listeners) do if c.connected then countConnected=countConnected+1 end end end
 check(countConnected==0,'flight connection cleanup')
 check(hum.AutoRotate==true and next(bound)==nil,'input fault restores locomotion and final stop unbinds')
+-- Missing and custom PlayerModule interfaces must not block the flight stick.
+local originalRequire=require
+local failedControls={controlsEnabled=true}
+function failedControls:Disable() self.controlsEnabled=false; error('fixture Disable failure') end
+function failedControls:Enable() self.controlsEnabled=true end
+for _,mode in ipairs({'missing','custom','disable_error'}) do
+ if mode=='missing' then pm.Name='MissingPlayerModule' else
+  pm.Name='PlayerModule'; require=function() return {GetControls=function() return mode=='disable_error' and failedControls or {} end} end
+ end
+ assert(loadfile('fly.luau'))()
+ frame()
+ local pad=latest('TextButton','FLIGHT STICK\nDrag to steer')
+ pad.AbsolutePosition={X=0,Y=0}; pad.AbsoluteSize={X=144,Y=144}
+ pad.InputBegan:fire({UserInputType=Enum.UserInputType.Touch,Position={X=129.6,Y=72}})
+ frame()
+ check(_G.__NinjaFlightLastStatus.phase=='ready','optional controls startup '..mode)
+ check(latest('LinearVelocity').Enabled and latest('LinearVelocity').VectorVelocity.X>0,'independent flight input '..mode)
+ latest('TextButton','EXPORT REPORT').Activated:fire()
+ local support=_G.__NinjaFlightLastReport.normalControlSupport
+ check(support.available==(mode=='disable_error') and support.status~='disabled_verified','controls availability accurately reported '..mode)
+ if mode=='disable_error' then check(failedControls.controlsEnabled,'partial control disable restored') end
+ latest('TextButton','STOP / REMOVE').Activated:fire()
+ check(_G.__NinjaFlightV1==nil and next(bound)==nil,'optional controls cleanup '..mode)
+end
+pm.Name='PlayerModule'; require=originalRequire
 print('PASS '..n..' combined integration assertions')
