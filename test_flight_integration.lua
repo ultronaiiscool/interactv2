@@ -153,6 +153,7 @@ Enum=setmetatable({}, {__index=function(t,k)
  local group=setmetatable({}, {__index=function(g,v) rawset(g,v,k..'.'..v); return k..'.'..v end})
  rawset(t,k,group); return group
 end})
+Enum.RenderPriority={Camera={Value=200}}
 UDim2={fromOffset=function(...) return {...} end,new=function(...) return {...} end}
 Color3={new=function(...) return {...} end,fromRGB=function(...) return {...} end}
 local made={}
@@ -179,12 +180,27 @@ function pl:WaitForChild(name) return self:FindFirstChild(name) end
 local hum=node('Humanoid','Humanoid',pl.Character)
 hum.Health=100; hum.Sit=false; hum.PlatformStand=false; hum.MoveDirection=v3(1,0,0)
 root.Anchored=false
+root.CFrame={Rotation="fixture rotation"}
 root.Position=v3(0,0,0); root.AssemblyLinearVelocity=v3(0,0,0)
 function hum:GetState() return 'Running' end
-hum.WalkSpeed=16
+hum.WalkSpeed=16; hum.AutoRotate=true
+hum.currentState=Enum.HumanoidStateType.Running
+function hum:GetState() return self.currentState end
+function hum:ChangeState(state) self.currentState=state end
+function hum:Move(direction) self.MoveDirection=direction end
+local joystick=v3(1,0,0)
+local ps=node('PlayerScripts','PlayerScripts',pl)
+local pm=node('PlayerModule','ModuleScript',ps)
+require=function(module)
+ assert(module==pm)
+ return {GetControls=function() return {GetMoveVector=function() return joystick end} end}
+end
+local bound={}
+function run:BindToRenderStep(name,priority,fn) bound[name]=fn end
+function run:UnbindFromRenderStep(name) bound[name]=nil end
 input.InputEnded=signal(); input.WindowFocusReleased=signal()
 run.PreSimulation=signal()
-local function frame() run.PreSimulation:fire(.016) end
+local function frame() for _,fn in pairs(bound) do fn() end; run.PreSimulation:fire(.016) end
 local function latest(class,text)
  for i=#made,1,-1 do local o=made[i]; if o.ClassName==class and (not text or o.Text==text) and not o.destroyed then return o end end
 end
@@ -200,8 +216,13 @@ local removedGui=latest('ScreenGui'); removedGui:Destroy(); tick(1)
 check(latest('ScreenGui')~=removedGui and _G.__NinjaFlightV1==session,'removed GUI recovery')
 latest('ScreenGui').Enabled=false; tick(1)
 check(latest('ScreenGui').Enabled==true,'disabled GUI recovery')
+frame()
 local lv=latest('LinearVelocity'); check(lv and lv.Enabled,'constraint enabled')
 check(lv.VectorVelocity.X>0,'thumbstick velocity')
+check(hum.MoveDirection.Magnitude==0,'joystick does not command walking')
+check(hum:GetState()==Enum.HumanoidStateType.Physics,'flight uses Physics state')
+check(hum.AutoRotate==false and hum.WalkSpeed==16,'rotation controlled without WalkSpeed change')
+check(latest('AlignOrientation').Enabled,'flight orientation stabilizer')
 local touch={UserInputType=Enum.UserInputType.Touch}
 latest('TextButton','UP').InputBegan:fire(touch); frame()
 check(lv.VectorVelocity.Y>0,'touch ascent')
@@ -214,14 +235,21 @@ check(flightReport.possibleCorrections==1,'integrated discontinuity observation'
 check(flightReport.samples[#flightReport.samples].requestedVelocity~=nil,'requested velocity captured')
 check(_G.__NinjaFlightExportStatus.file.status=='verified','flight report export readback')
 check(_G.__NinjaFlightV1~=nil,'export keeps flight running')
+latest('TextButton','Fly ON | 26').Activated:fire()
+check(hum.AutoRotate==true and hum:GetState()==Enum.HumanoidStateType.Running,'off restores locomotion')
+frame()
+latest('TextButton','Fly OFF | 26').Activated:fire(); frame()
 root.Anchored=true; frame(); check(not lv.Enabled,'anchored pause')
 root.Anchored=false
 latest('TextButton','STOP / REMOVE').Activated:fire()
 check(_G.__NinjaFlightV1==nil and lv.destroyed,'stop removes controller')
+check(latest('AlignOrientation')==nil,'orientation cleaned up')
+check(next(bound)==nil,'render input binding removed')
+check(hum.AutoRotate==true,'stop restores AutoRotate')
 assert(loadfile('fly.luau'))()
 frame()
 -- Inject a frame error; production callback must export error and clean up.
-hum.MoveDirection=nil; frame()
+joystick=nil; frame()
 check(_G.__NinjaFlightLastStatus.phase=='error','callback error retained')
 check(_G.__NinjaFlightV1~=nil and not latest('ScreenGui').destroyed,'callback error keeps controls visible')
 check(exports['NinjaFlightStatus.txt']:find('error',1,true)~=nil,'error status file')
@@ -230,4 +258,5 @@ check(_G.__NinjaFlightV1==nil,'explicit error cleanup')
 local countConnected=0
 for _,s in ipairs(allSignals) do for _,c in ipairs(s.listeners) do if c.connected then countConnected=countConnected+1 end end end
 check(countConnected==0,'flight connection cleanup')
+check(hum.AutoRotate==true and next(bound)==nil,'input fault restores locomotion and final stop unbinds')
 print('PASS '..n..' combined integration assertions')
