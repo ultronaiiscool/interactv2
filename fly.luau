@@ -18,7 +18,7 @@ end
 if rawget(_G,"__NC_FLY_FIXTURE") then return Core end
 local function boot()
 local env=type(getgenv)=="function" and getgenv() or _G
-local revision="flight-1.5"
+local revision="flight-1.6"
 local diagnostic={revision=revision,phase="starting",errors={},started=os.clock()}
 env.__NinjaFlightLastStatus=diagnostic
 local function record(phase,message)
@@ -52,6 +52,7 @@ local padInput,flightPad
 local savedControlsEnabled
 local savedLocomotion
 local controls
+local controlSupport={available=false,status="module_not_found"}
 local inputSource="Dedicated flight touch joystick"
 local renderBinding="NinjaFlightInput_"..tostring(os.clock())
 local character,root,humanoid,attachment,velocity,orientation
@@ -71,7 +72,7 @@ local function v3(v) return {x=v.X,y=v.Y,z=v.Z} end
 local function api(name) local f=env[name] or _G[name]; return type(f)=="function" and f or nil end
 local function export(reason)
     local report={revision=revision,placeId=game.PlaceId,runtime=os.clock()-began,reason=reason,
-        config=Config,inputSource=inputSource,generations=generation,possibleCorrections=anomalies,errors=diagnostic.errors,
+        config=Config,normalControlSupport=controlSupport,inputSource=inputSource,generations=generation,possibleCorrections=anomalies,errors=diagnostic.errors,
         totalSamples=samples.total,droppedSamples=math.max(0,samples.total-Config.MaxSamples),
         totalEvents=events.total,droppedEvents=math.max(0,events.total-Config.MaxEvents),
         samples=Core.ordered(samples,Config.MaxSamples),events=Core.ordered(events,Config.MaxEvents),
@@ -167,9 +168,18 @@ local function enterPhysics()
     if savedLocomotion then return end
     local state=humanoid:GetState()
     if state==Enum.HumanoidStateType.Physics then error("Character already in external Physics state; flight input paused") end
-    assert(controls,"Normal controls unavailable; cannot isolate flight input")
-    savedControlsEnabled=controls.controlsEnabled~=false
-    controls:Disable()
+    if controls and not controlSupport.disableFailed then
+        local wasEnabled=controls.controlsEnabled~=false
+        local ok,e=pcall(function() controls:Disable() end)
+        if ok then
+            savedControlsEnabled=wasEnabled
+            controlSupport.status=controls.controlsEnabled==false and "disabled_verified" or "disable_invoked_unverified"
+        else
+            controlSupport.disableFailed=true; controlSupport.status="disable_failed"; controlSupport.error=tostring(e)
+            if wasEnabled then pcall(function() controls:Enable() end) end
+            log("normal_controls_disable_failed",tostring(e))
+        end
+    end
     humanoid:Move(Vector3.zero,false)
     savedLocomotion={humanoid=humanoid,autoRotate=humanoid.AutoRotate,state=state}
     humanoid.AutoRotate=false
@@ -236,7 +246,7 @@ buildUI=function()
     assert(gui.Parent,"PlayerGui unavailable")
     local title=Instance.new("TextLabel")
     title.Name="FlightTitle"; title.Size=UDim2.fromOffset(200,28)
-    title.Position=UDim2.new(.5,-100,0,4); title.Text="NINJA FLIGHT 1.5"
+    title.Position=UDim2.new(.5,-100,0,4); title.Text="NINJA FLIGHT 1.6"
     title.TextSize=18; title.TextColor3=Color3.new(1,1,1)
     title.BackgroundColor3=Color3.fromRGB(25,35,50); title.Parent=gui
     flightPad=Instance.new("TextButton")
@@ -293,8 +303,12 @@ local ok,e=pcall(function()
     if module then
         local loaded,result=pcall(function() return require(module):GetControls() end)
         if loaded and result and type(result.Disable)=="function" and type(result.Enable)=="function" then
-            controls=result
-        else log("controls_unavailable",tostring(result)) end
+            controls=result; controlSupport.available=true; controlSupport.status="available"
+        else
+            controlSupport.status=loaded and "unsupported_control_interface" or "load_failed"
+            if not loaded then controlSupport.error=tostring(result) end
+            log("normal_controls_optional",controlSupport.status)
+        end
     end
     Run:BindToRenderStep(renderBinding,Enum.RenderPriority.Camera.Value+1,function()
         if stopped then return end
@@ -307,7 +321,7 @@ local ok,e=pcall(function()
             if camera then inputWorld=camera.CFrame:VectorToWorldSpace(padAxis)
             else inputWorld=padAxis end
             if inputWorld.Magnitude>1 then inputWorld=inputWorld.Unit end
-            -- Flight has its own touch input; the normal walking controller is disabled.
+            -- Flight uses only its own touch input; optional normal controls are disabled when supported.
             humanoid:Move(Vector3.zero,false)
         end)
         if not good then
@@ -395,11 +409,11 @@ end
 local ok,e=xpcall(boot,function(message) return tostring(message) end)
 if not ok then
     local env=type(getgenv)=="function" and getgenv() or _G
-    local status=env.__NinjaFlightLastStatus or {revision="flight-1.5",errors={}}
+    local status=env.__NinjaFlightLastStatus or {revision="flight-1.6",errors={}}
     status.phase="error"; status.message=tostring(e); status.errors[#status.errors+1]=tostring(e)
     env.__NinjaFlightLastStatus=status
     local f=env.writefile or _G.writefile
-    if type(f)=="function" then pcall(f,"NinjaFlightStatus.txt","flight-1.5 | error | "..tostring(e)) end
+    if type(f)=="function" then pcall(f,"NinjaFlightStatus.txt","flight-1.6 | error | "..tostring(e)) end
     warn("Ninja flight startup failed: "..tostring(e))
     pcall(function() game:GetService("StarterGui"):SetCore("SendNotification",{Title="Ninja flight error",Text=tostring(e),Duration=12}) end)
 end
