@@ -4,7 +4,7 @@
 loadstring(game:HttpGet("https://raw.githubusercontent.com/ultronaiiscool/interactv2/main/fly.luau"))()
 ```
 
-Move horizontally with the normal Roblox thumbstick. Hold UP or DOWN for altitude, release both to request hover. Fly ON/OFF suspends the constraint; STOP / REMOVE destroys the controls and owned attachment/constraint. Executing the loader again also removes it. Fly OFF and STOP release hover, so gravity resumes. Speed buttons adjust horizontal speed between 4 and 60; the default is 26 studs/sec. Configure defaults at the top of fly.luau.
+Move horizontally with the normal Roblox thumbstick. Hold UP or DOWN for altitude, release both to request hover. Fly ON/OFF suspends the constraint; STOP / REMOVE destroys the controls and owned attachment/constraint. Executing the loader again also removes it. Fly OFF and STOP release hover, so gravity resumes. Speed buttons adjust horizontal speed between 4 and 120; the default is 26 studs/sec. Configure defaults at the top of fly.luau.
 
 This is an initial controller based on the supplied client diagnostic: R6 Humanoid, unanchored root, AutoRotate enabled, WalkSpeed observed at 16/26/8, no observed local constraints. The diagnostic lasted only 5.2 seconds and did not establish all movement modes or server acceptance. One residual during a sharp turn does not demonstrate a server correction.
 
@@ -19,3 +19,15 @@ Verified locally: official Luau compilation and 12 helper assertions for speed b
 Controls use DisplayOrder 10000. Startup emits notifications when StarterGui supports them, prints phase messages, and attempts to save `NinjaFlightStatus.txt`. Setup and callback errors retain their exact message there and in `getgenv().__NinjaFlightLastStatus`; writing the status file is best-effort and is not claimed verified. A callback error removes the flight controller. Running the loader again stops the current revision; an older revision is cleaned up and replaced automatically. If no controls or notifications appear, check the HTTP/compilation loader separately: the script cannot report errors if it was never downloaded or executed.
 
 Validation for this revision: Luau compilation, 12 helper assertions, and 50 combined integration assertions (39 previous diagnostic assertions plus 11 flight integration assertions). Mocked integration now covers GUI creation, display priority, frame callback, thumbstick velocity, UP touch handling, anchored pause, STOP, injected callback errors, error file output and connection cleanup. Actual mobile GUI visibility, physics and Delta remain unverified.
+
+## Revision flight-1.2: integrated flight diagnostics
+
+Use the same fly.luau loader. Horizontal speed buttons now reach 120 studs/sec; the default remains 26, vertical speed remains 18, and total commanded velocity is capped at 120. This does not change the game WalkSpeed or resolve server/game position correction.
+
+Diagnostics run continuously with flight. Tap EXPORT REPORT to export without stopping, or STOP / REMOVE to export and clean up. Output is NinjaFlightDiagnostics.json plus clipboard when available. The report includes requested and actual velocity, position, distance from the current character's flight start, sample timing, motion residual, distance returned toward start, Humanoid state, WalkSpeed, seating/anchoring/PlatformStand, gravity, mass, force limit, movement attributes StunUntil/CD_Dash and root-child constraint names. Samples also continue while Fly is OFF, allowing comparisons.
+
+Position discontinuities are labelled possible corrections or movement discontinuities, not confirmed server rejection. Client data cannot distinguish server validation from game movement scripts, dashes, teleports, or collisions. Raw residual thresholds may miss gradual correction or flag intentional movement. No attempt is made to defeat position validation.
+
+Reports retain the latest 600 samples (nominally two minutes at 5 Hz) and 200 events in chronological order using bounded ring buffers; totals and overwritten-record counts are included. Respawning/rebinding resets the reference position and increments generation. The JSON, structured report and final export read-back status are retained in __NinjaFlightLastJSON, __NinjaFlightLastReport and __NinjaFlightExportStatus. The JSON contains the first export verification pass; final-payload verification is printed and retained separately. Missing reader APIs result in invoked_unverified.
+
+Validation: official Luau compilation passed; 13 helper assertions and 55 combined mocked integration assertions passed. Added checks cover chronological bounded buffers, integrated samples, requested velocity, an injected movement discontinuity, report read-back, and exporting without stopping flight. The integration suite includes 39 previous diagnostic assertions. Actual Delta export permissions, real physics, mobile touch controls and server acceptance still require device testing.
