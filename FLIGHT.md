@@ -4,7 +4,7 @@
 loadstring(game:HttpGet("https://raw.githubusercontent.com/ultronaiiscool/interactv2/main/fly.luau"))()
 ```
 
-Move horizontally with the normal Roblox thumbstick. Hold UP or DOWN for altitude, release both to request hover. Fly ON/OFF suspends the constraint; STOP / REMOVE destroys the controls and owned attachment/constraint. Executing the loader again also removes it. Fly OFF and STOP release hover, so gravity resumes. Speed buttons adjust horizontal speed between 4 and 120; the default is 26 studs/sec. Configure defaults at the top of fly.luau.
+Move horizontally with the normal Roblox thumbstick. Hold UP or DOWN for altitude, release both to request hover. Fly ON/OFF suspends the constraint; STOP / REMOVE destroys the controls and owned attachment/constraint. Executing the loader again restores the controls; tap STOP to remove it. Fly OFF and STOP release hover, so gravity resumes. Speed buttons adjust horizontal speed between 4 and 120; the default is 26 studs/sec. Configure defaults at the top of fly.luau.
 
 This is an initial controller based on the supplied client diagnostic: R6 Humanoid, unanchored root, AutoRotate enabled, WalkSpeed observed at 16/26/8, no observed local constraints. The diagnostic lasted only 5.2 seconds and did not establish all movement modes or server acceptance. One residual during a sharp turn does not demonstrate a server correction.
 
@@ -31,3 +31,11 @@ Position discontinuities are labelled possible corrections or movement discontin
 Reports retain the latest 600 samples (nominally two minutes at 5 Hz) and 200 events in chronological order using bounded ring buffers; totals and overwritten-record counts are included. Respawning/rebinding resets the reference position and increments generation. The JSON, structured report and final export read-back status are retained in __NinjaFlightLastJSON, __NinjaFlightLastReport and __NinjaFlightExportStatus. The JSON contains the first export verification pass; final-payload verification is printed and retained separately. Missing reader APIs result in invoked_unverified.
 
 Validation: official Luau compilation passed; 13 helper assertions and 55 combined mocked integration assertions passed. Added checks cover chronological bounded buffers, integrated samples, requested velocity, an injected movement discontinuity, report read-back, and exporting without stopping flight. The integration suite includes 39 previous diagnostic assertions. Actual Delta export permissions, real physics, mobile touch controls and server acceptance still require device testing.
+
+## Revision flight-1.3: restore visible mobile controls
+
+The current revision supersedes the earlier toggle-off behavior: executing the flight loader again restores its controls without stopping the current session. Use STOP / REMOVE to stop and export. Controls are centered at the top with a version title and increased display priority. A one-second watchdog restores a disabled ScreenGui or rebuilds a removed GUI up to twelve times per session. Rebuilds disconnect old UI listeners and clear held inputs. Explicit loader execution can restore the controls again. Game overlay behavior still needs device testing.
+
+A diagnostic sampling failure now pauses only diagnostics and records the error. A flight callback failure disables the owned constraint but keeps controls visible for reporting or removal. Tap the main flight button to retry after a controller error. STOP always disconnects both UI and global listeners and removes owned objects. No game interface is deleted or disabled.
+
+Validation: official Luau compilation, 13 helper checks and 59 combined integration assertions pass. Added cases cover repeated execution, removal recovery, disabled GUI recovery and retaining controls after an injected controller error. These are mocked Roblox-service checks; actual rendering and multitouch on Delta iOS remain unverified.
