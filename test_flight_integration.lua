@@ -191,14 +191,18 @@ function hum:Move(direction) self.MoveDirection=direction end
 local joystick=v3(1,0,0)
 local ps=node('PlayerScripts','PlayerScripts',pl)
 local pm=node('PlayerModule','ModuleScript',ps)
+local animateFixture=node('Animate','LocalScript',pl.Character); animateFixture.Disabled=false
+local walkingControls={controlsEnabled=true}
+function walkingControls:Disable() self.controlsEnabled=false end
+function walkingControls:Enable() self.controlsEnabled=true end
 require=function(module)
  assert(module==pm)
- return {GetControls=function() return {GetMoveVector=function() return joystick end} end}
+ return {GetControls=function() return walkingControls end}
 end
 local bound={}
 function run:BindToRenderStep(name,priority,fn) bound[name]=fn end
 function run:UnbindFromRenderStep(name) bound[name]=nil end
-input.InputEnded=signal(); input.WindowFocusReleased=signal()
+input.InputEnded=signal(); input.InputChanged=signal(); input.WindowFocusReleased=signal()
 run.PreSimulation=signal()
 local function frame() for _,fn in pairs(bound) do fn() end; run.PreSimulation:fire(.016) end
 local function latest(class,text)
@@ -217,9 +221,15 @@ check(latest('ScreenGui')~=removedGui and _G.__NinjaFlightV1==session,'removed G
 latest('ScreenGui').Enabled=false; tick(1)
 check(latest('ScreenGui').Enabled==true,'disabled GUI recovery')
 frame()
+local pad=latest('TextButton','FLIGHT STICK\nDrag to steer')
+pad.AbsolutePosition={X=0,Y=0}; pad.AbsoluteSize={X=144,Y=144}
+local steering={UserInputType=Enum.UserInputType.Touch,Position={X=129.6,Y=72}}
+pad.InputBegan:fire(steering); frame()
 local lv=latest('LinearVelocity'); check(lv and lv.Enabled,'constraint enabled')
 check(lv.VectorVelocity.X>0,'thumbstick velocity')
 check(hum.MoveDirection.Magnitude==0,'joystick does not command walking')
+check(walkingControls.controlsEnabled==false,'normal walking controls disabled')
+check(animateFixture.Disabled==false,'animations are not suppressed')
 check(hum:GetState()==Enum.HumanoidStateType.Physics,'flight uses Physics state')
 check(hum.AutoRotate==false and hum.WalkSpeed==16,'rotation controlled without WalkSpeed change')
 check(latest('AlignOrientation').Enabled,'flight orientation stabilizer')
@@ -227,6 +237,21 @@ local touch={UserInputType=Enum.UserInputType.Touch}
 latest('TextButton','UP').InputBegan:fire(touch); frame()
 check(lv.VectorVelocity.Y>0,'touch ascent')
 input.InputEnded:fire(touch)
+local cameraBasis={Rotation='camera rotation',LookVector=v3(0,.6,-.8),RightVector=v3(1,0,0)}
+function cameraBasis:VectorToWorldSpace(v) return self.RightVector*v.X+self.LookVector*(-v.Z) end
+workspace.CurrentCamera={CFrame=cameraBasis}
+steering.Position={X=72,Y=14.4}; input.InputChanged:fire(steering)
+frame(); check(lv.VectorVelocity.Y>0,'look up and push forward ascends')
+cameraBasis.LookVector=v3(0,-.6,-.8)
+for i=1,30 do frame() end
+check(lv.VectorVelocity.Y<0,'look down and push forward descends')
+steering.Position={X=129.6,Y=72}; input.InputChanged:fire(steering)
+frame(); tick(.25)
+check(_G.__NinjaFlightV1~=nil,'dedicated stick keeps controller alive')
+input.InputEnded:fire(steering)
+for i=1,30 do frame() end
+check(lv.VectorVelocity.Magnitude<1,'releasing flight stick requests hover')
+workspace.CurrentCamera=nil
 tick(.25); root.Position=v3(30,0,0); tick(.25)
 latest('TextButton','EXPORT REPORT').Activated:fire()
 local flightReport=_G.__NinjaFlightLastReport
@@ -237,6 +262,7 @@ check(_G.__NinjaFlightExportStatus.file.status=='verified','flight report export
 check(_G.__NinjaFlightV1~=nil,'export keeps flight running')
 latest('TextButton','Fly ON | 26').Activated:fire()
 check(hum.AutoRotate==true and hum:GetState()==Enum.HumanoidStateType.Running,'off restores locomotion')
+check(walkingControls.controlsEnabled,'off restores walking controls')
 frame()
 latest('TextButton','Fly OFF | 26').Activated:fire(); frame()
 root.Anchored=true; frame(); check(not lv.Enabled,'anchored pause')
@@ -246,10 +272,13 @@ check(_G.__NinjaFlightV1==nil and lv.destroyed,'stop removes controller')
 check(latest('AlignOrientation')==nil,'orientation cleaned up')
 check(next(bound)==nil,'render input binding removed')
 check(hum.AutoRotate==true,'stop restores AutoRotate')
+check(walkingControls.controlsEnabled,'stop restores walking controls')
 assert(loadfile('fly.luau'))()
 frame()
 -- Inject a frame error; production callback must export error and clean up.
-joystick=nil; frame()
+local faultPad=latest('TextButton','FLIGHT STICK\nDrag to steer')
+faultPad.InputBegan:fire({UserInputType=Enum.UserInputType.Touch})
+frame()
 check(_G.__NinjaFlightLastStatus.phase=='error','callback error retained')
 check(_G.__NinjaFlightV1~=nil and not latest('ScreenGui').destroyed,'callback error keeps controls visible')
 check(exports['NinjaFlightStatus.txt']:find('error',1,true)~=nil,'error status file')
