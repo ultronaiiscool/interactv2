@@ -165,6 +165,7 @@ Instance={new=function(class)
 end}
 local vmt={}
 local function v3(x,y,z) return setmetatable({X=x,Y=y,Z=z},vmt) end
+vmt.__sub=function(a,b) return v3(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end
 vmt.__add=function(a,b) return v3(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end
 vmt.__mul=function(a,b) return v3(a.X*b,a.Y*b,a.Z*b) end
 vmt.__index=function(a,k)
@@ -178,6 +179,9 @@ function pl:WaitForChild(name) return self:FindFirstChild(name) end
 local hum=node('Humanoid','Humanoid',pl.Character)
 hum.Health=100; hum.Sit=false; hum.PlatformStand=false; hum.MoveDirection=v3(1,0,0)
 root.Anchored=false
+root.Position=v3(0,0,0); root.AssemblyLinearVelocity=v3(0,0,0)
+function hum:GetState() return 'Running' end
+hum.WalkSpeed=16
 input.InputEnded=signal(); input.WindowFocusReleased=signal()
 run.PreSimulation=signal()
 local function frame() run.PreSimulation:fire(.016) end
@@ -194,6 +198,14 @@ local touch={UserInputType=Enum.UserInputType.Touch}
 latest('TextButton','UP').InputBegan:fire(touch); frame()
 check(lv.VectorVelocity.Y>0,'touch ascent')
 input.InputEnded:fire(touch)
+tick(.25); root.Position=v3(30,0,0); tick(.25)
+latest('TextButton','EXPORT REPORT').Activated:fire()
+local flightReport=_G.__NinjaFlightLastReport
+check(#flightReport.samples==2,'integrated samples')
+check(flightReport.possibleCorrections==1,'integrated discontinuity observation')
+check(flightReport.samples[2].requestedVelocity~=nil,'requested velocity captured')
+check(_G.__NinjaFlightExportStatus.file.status=='verified','flight report export readback')
+check(_G.__NinjaFlightV1~=nil,'export keeps flight running')
 root.Anchored=true; frame(); check(not lv.Enabled,'anchored pause')
 root.Anchored=false
 latest('TextButton','STOP / REMOVE').Activated:fire()
